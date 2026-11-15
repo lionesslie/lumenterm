@@ -103,8 +103,78 @@ impl Default for WindowConfig {
         Self {
             padding: 8,
             corner_radius: 10.0,
+            // Windows'ta dekorasyonsuz pencereyi taşımak/kapatmak pratik
+            // değil (görev çubuğu hariç imleç yok); başlık çubuğu neredeyse
+            // her zaman beklenir. Linux'ta ise WM kullanan kullanıcılar
+            // (i3, sway, bspwm...) dekorasyonsuz pencereye alışkındır;
+            // her iki durumda da hot-reload ile canlı değiştirilebilir.
+            #[cfg(target_os = "windows")]
+            decorations: true,
+            #[cfg(not(target_os = "windows"))]
             decorations: false,
         }
+    }
+}
+
+/// Klavye kısayolunun ayrıştırılmış temsili: `blocks.fold_shortcut`
+/// gibi config string'leri ("ctrl+shift+return") buna çevrilir ve
+/// `app` katmanı klavye event'ini bununla karşılaştırır.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shortcut {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub key: ShortcutKey,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutKey {
+    Return,
+    Tab,
+    Space,
+    /// Tek harf veya rakam (case duyarsız).
+    Char(char),
+}
+
+impl Shortcut {
+    /// Varsayılan fold kısayolu ("ctrl+shift+return").
+    pub fn default_fold() -> Self {
+        // Ayrıştırma sabit bir string üzerinde; hata pratikte imkansız.
+        Self::parse("ctrl+shift+return").expect("varsayılan fold kısayolu geçersiz")
+    }
+
+    /// "ctrl+shift+return", "alt+enter", "ctrl+k" gibi dizileri ayrıştırır.
+    /// Tanınmayan token dizilerinde `None` döner.
+    pub fn parse(input: &str) -> Option<Self> {
+        let mut ctrl = false;
+        let mut shift = false;
+        let mut alt = false;
+        let mut key: Option<ShortcutKey> = None;
+
+        for token in input.split('+') {
+            let token = token.trim().to_ascii_lowercase();
+            if token.is_empty() {
+                continue;
+            }
+            match token.as_str() {
+                "ctrl" | "control" => ctrl = true,
+                "shift" => shift = true,
+                "alt" | "meta" => alt = true,
+                "return" | "enter" => key = Some(ShortcutKey::Return),
+                "tab" => key = Some(ShortcutKey::Tab),
+                "space" => key = Some(ShortcutKey::Space),
+                _ => {
+                    // Tek karakterli token (harf/rakam) dışındakiler
+                    // tanınmıyor; F tuşları, semboller vb. şimdilik yok.
+                    let mut chars = token.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(c), None) => key = Some(ShortcutKey::Char(c)),
+                        _ => return None,
+                    }
+                }
+            }
+        }
+        key.map(|key| Shortcut { ctrl, shift, alt, key })
     }
 }
 

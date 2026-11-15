@@ -45,6 +45,8 @@ cargo build --release
 | `Ctrl+Shift+O` | Pane'i yatay böl |
 | `Ctrl+Shift+U` | Pane'i dikey böl |
 | `Ctrl+Shift+W` | Aktif pane'i kapat |
+| `Ctrl+Shift+C` | Seçimi panoya kopyala |
+| `Ctrl+Shift+V` | Panodan yapıştır (bracketed paste uyumlu) |
 | `Alt+Tab` | Pane'ler arası geçiş |
 | `Ctrl+Shift+Enter` | Fare altındaki komut bloğunu katla/genişlet |
 | Fare sürükleme (ayraç) | Pane boyutlandır |
@@ -64,7 +66,9 @@ opacity = 0.98
 [window]
 # true: native başlık çubuğu + kapat/küçült düğmeleri (DE/DM kullanıcıları).
 # false: dekorasyonsuz, sade pencere (WM kullanıcıları — i3, sway, bspwm...).
-decorations = false
+# Varsayılan: Windows'ta true, Linux'ta false. Pencereyi kapatmadan
+# değiştirip kaydedebilirsiniz, anında uygulanır.
+# decorations = false
 
 [blocks]
 enabled = true

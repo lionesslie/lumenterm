@@ -21,7 +21,8 @@ mod input;
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::Flags;
-use lumenterm_config::Config;
+use alacritty_terminal::term::TermMode;
+use lumenterm_config::{Config, Shortcut};
 use lumenterm_core::{CoreEvent, Session, TermDimensions};
 use lumenterm_font::FontManager;
 use lumenterm_renderer::{CellInstance, GlyphKey, GpuState};
@@ -143,6 +144,9 @@ struct App {
     last_splits: Vec<lumenterm_ui::splits::SplitRect>,
     blink_on: bool,
     next_blink: Instant,
+    // `config.blocks.fold_shortcut`'ın ayrıştırılmış hali; geçersiz bir
+    // config string'i durumunda varsayılana (ctrl+shift+return) düşer.
+    fold_shortcut: Shortcut,
 }
 
 impl App {
@@ -159,6 +163,14 @@ impl App {
 
         let mut font = FontManager::new(&config.font.family, config.font.size, config.font.fallback.clone());
         let metrics = font.cell_metrics();
+
+        let fold_shortcut = Shortcut::parse(&config.blocks.fold_shortcut).unwrap_or_else(|| {
+            log::warn!(
+                "Geçersiz blocks.fold_shortcut (\"{}\"), varsayılana dönülüyor",
+                config.blocks.fold_shortcut
+            );
+            Shortcut::default_fold()
+        });
 
         Self {
             config,
@@ -182,6 +194,7 @@ impl App {
             last_splits: Vec::new(),
             blink_on: true,
             next_blink: Instant::now(),
+            fold_shortcut,
         }
     }
 
@@ -335,6 +348,52 @@ impl App {
             }
         }
         out
+    }
+
+    /// Panodaki metni aktif pane'e yapıştırır. Shell bracketed paste
+    /// modunu açtıysa (bash readline / PSReadLine bunu OSC 2004 ile
+    /// açar) metni `\e[200~` .. `\e[201~` kapsülüne alır ve içinden
+    /// ESC baytlarını temizler (escape-sequence enjeksiyonuna karşı);
+    /// mod kapalıysa satır sonlarını CR'ye çevirip düz yazar.
+    fn paste_from_clipboard(&mut self) {
+        let text = match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+            Ok(t) if !t.is_empty() => t,
+            Ok(_) => return,
+            Err(err) => {
+                log::warn!("panoya erişilemedi: {err}");
+                return;
+            }
+        };
+        let active = self.ui.splits.active;
+        if let Some(runtime) = self.panes.get_mut(&active) {
+            let bracketed = runtime
+                .session
+                .term
+                .lock()
+                .mode()
+                .contains(TermMode::BRACKETED_PASTE);
+            let bytes = if bracketed {
+                let mut out = Vec::with_capacity(text.len() + 12);
+                out.extend(b"\x1b[200~");
+                for &b in text.as_bytes() {
+                    // Kapsülü bozabilecek tek bayt ESC; onu at.
+                    if b != 0x1b {
+                        out.push(b);
+                    }
+                }
+                out.extend(b"\x1b[201~");
+                out
+            } else {
+                text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+            };
+            if runtime.session.write_input(&bytes).is_ok() {
+                runtime.session.term.lock().scroll_display(Scroll::Bottom);
+            }
+        }
+        self.dirty = true;
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
     }
 
     /// Tüm pane'leri + ayraçları + (varsa) komut paletini tek bir
@@ -985,12 +1044,32 @@ impl ApplicationHandler for App {
                     return;
                 }
                 // Faz 5 kimlik özelliği: farenin üzerinde durduğu bloğu
-                // katla/genişlet. Varsayılan kısayol `Ctrl+Shift+Enter`
-                // (bkz. `BlocksConfig::fold_shortcut` -- şu an yalnızca
-                // bu sabit kısayol olarak uygulanıyor, config'teki metin
-                // henüz ayrıştırılmıyor).
-                if matches!(event.logical_key, Key::Named(NamedKey::Enter)) && input::ctrl_shift_held(self.modifiers) {
+                // katla/genişlet. Kısayol `blocks.fold_shortcut`'tan
+                // gelir (varsayılan `ctrl+shift+return`).
+                if input::shortcut_matches(&self.fold_shortcut, &event, self.modifiers) {
                     self.toggle_fold_under_mouse();
+                    return;
+                }
+                // Ctrl+Shift+C: aktif pane'deki seçimi panoya kopyala.
+                // Seçim yoksa özel bir şey yapma -- event aşağıya düşer
+                // ve terminale gönderilir (Ctrl+C davranışını bozmaz).
+                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::KeyC)) && input::ctrl_shift_held(self.modifiers) {
+                    let active = self.ui.splits.active;
+                    if let Some(runtime) = self.panes.get(&active) {
+                        if let Some(sel) = runtime.selection {
+                            if sel.anchor != sel.cursor {
+                                let text = self.extract_selection_text(&runtime.session, &sel, runtime.last_dims);
+                                if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                                    let _ = clipboard.set_text(text);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+                // Ctrl+Shift+V: panodaki metni aktif pane'e yapıştır.
+                if matches!(event.physical_key, PhysicalKey::Code(KeyCode::KeyV)) && input::ctrl_shift_held(self.modifiers) {
+                    self.paste_from_clipboard();
                     return;
                 }
 
@@ -1161,6 +1240,13 @@ impl ApplicationHandler for App {
                 log::info!("Config yeniden yüklendi (hot reload)");
                 let decorations_changed = new_config.window.decorations != self.config.window.decorations;
                 self.config = new_config;
+                self.fold_shortcut = Shortcut::parse(&self.config.blocks.fold_shortcut).unwrap_or_else(|| {
+                    log::warn!(
+                        "Geçersiz blocks.fold_shortcut (\"{}\"), varsayılana dönülüyor",
+                        self.config.blocks.fold_shortcut
+                    );
+                    Shortcut::default_fold()
+                });
                 // `decorations` (top bar) pencere oluşturulduktan sonra da
                 // winit'in `set_decorations` API'siyle canlı değiştirilebilir
                 // -- WM kullanan biri `false` bırakır, DE/DM kullanan biri
