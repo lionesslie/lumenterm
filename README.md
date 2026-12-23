@@ -12,7 +12,7 @@ LumenTerm, Alacritty/Kitty/WezTerm'in bir kopyası değil. Kendi kimliği **katm
 - **Canlı config reload** — tema, font, opaklık; pencereyi kapatmadan anında uygulanır
 - **Kitty graphics protokolü + Sixel fallback** — görseller terminal metniyle aynı frame'de GPU'da composite edilir
 - **Komut paleti / fuzzy arama** — `Ctrl+Shift+P`, GPU'da çizilen overlay
-- **Split/pane** — ikili bölme ağacı, sürüklenebilir ayraçlar, gerçek ayrı oturumlar
+- **Split/pane** — ikili bölme ağacı, sürüklenebilir ayraçlar, gerçek ayrı oturumlar 
 - **Katlanabilir komut blokları** — OSC 133 shell entegrasyonu, `Ctrl+Shift+Enter` ile katla/genişlet
 - **Yumuşak chrome** — yuvarlatılmış köşeler, cursor animasyonu, komut paletinde fade-in
 
